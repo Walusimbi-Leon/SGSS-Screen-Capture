@@ -1,0 +1,131 @@
+name: Build SGSS Screen Capture EXE and Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_date:
+        description: 'Release date (defaults to YYYY.M.D UTC)'
+        required: false
+        default: ''
+      repo_display_name:
+        description: 'Optional release display prefix'
+        required: false
+        default: 'SGSS-Screen-Capture'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    env:
+      SOLUTION_FILE_PATH: ShareX.sln
+      RUNTIME_ID: win-x64
+      PLATFORM: x64
+      CONFIGURATION: Release
+      FFMPEG_VERSION: "9.1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $dateStr = "${{ github.event.inputs.release_date }}"
+          if ([string]::IsNullOrWhiteSpace($dateStr)) {
+            $dateStr = (Get-Date).ToUniversalTime().ToString("yyyy.M.d")
+          }
+          $repoName = "${{ github.repository }}".Split("/")[-1]
+          "release_date=$dateStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "repo_name=$repoName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag_name=Version-$dateStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "release_title=$repoName Version-$dateStr" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore NuGet packages
+        run: dotnet restore --runtime "${{ env.RUNTIME_ID }}" "${{ env.SOLUTION_FILE_PATH }}"
+
+      - name: Build solution
+        run: dotnet build --no-restore --configuration "${{ env.CONFIGURATION }}" -p:Platform="${{ env.PLATFORM }}" --self-contained true /m "${{ env.SOLUTION_FILE_PATH }}"
+
+      - name: Publish SGSS Screen Capture
+        run: dotnet publish --no-build --configuration "${{ env.CONFIGURATION }}" -p:Platform="${{ env.PLATFORM }}" --self-contained true -o "ShareX\bin\${{ env.CONFIGURATION }}\${{ env.RUNTIME_ID }}" "ShareX\ShareX.csproj"
+
+      - name: Download FFmpeg
+        shell: pwsh
+        run: |
+          $archivePath = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+          $extractPath = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          $downloadUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n${{ env.FFMPEG_VERSION }}-latest-win64-gpl-${{ env.FFMPEG_VERSION }}.zip"
+          Invoke-WebRequest -Uri $downloadUrl -OutFile $archivePath
+          Expand-Archive -Path $archivePath -DestinationPath $extractPath -Force
+          $ffmpegPath = Get-ChildItem -Path $extractPath -Filter "ffmpeg.exe" -Recurse -File | Select-Object -First 1
+          if ($null -eq $ffmpegPath) {
+            throw "ffmpeg.exe was not found in the downloaded archive."
+          }
+          $destinationPath = "${{ github.workspace }}\ShareX\bin\${{ env.CONFIGURATION }}\${{ env.RUNTIME_ID }}\ffmpeg.exe"
+          Copy-Item -LiteralPath $ffmpegPath.FullName -Destination $destinationPath -Force
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Installing Inno Setup 6 via Chocolatey..."
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe not found at $iscc"
+          }
+          Write-Host "Found ISCC at $iscc"
+
+      - name: Build Windows Installer (.exe)
+        id: installer
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          $issPath = Join-Path "${{ github.workspace }}" "ShareX.Setup\InnoSetup\ShareX-setup.iss"
+          & $iscc /DPlatform=x64 $issPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup failed with exit code $LASTEXITCODE"
+          }
+          New-Item -ItemType Directory -Force -Path "release-artifacts" | Out-Null
+          $builtExe = Get-ChildItem -Path "Output" -Filter "*.exe" | Select-Object -First 1
+          if ($null -eq $builtExe) {
+            throw "No installer .exe found in Output!"
+          }
+          $outExe = "release-artifacts\${{ steps.meta.outputs.repo_name }}-Version-${{ steps.meta.outputs.release_date }}.exe"
+          Copy-Item -LiteralPath $builtExe.FullName -Destination $outExe -Force
+          "exe_path=$outExe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Get-Item $outExe | Select-Object Name, Length
+
+      - name: Create GitHub Release with EXE
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ steps.meta.outputs.release_title }}
+          body: |
+            Automated build of **${{ steps.meta.outputs.release_title }}** from `${{ github.repository }}`.
+
+            Includes:
+            - App rebranded to **SGSS Screen Capture**
+            - Unique installer ID & application mutex (`B2BDFD4D-8346-4C5B-B3F4-813C561E580A`)
+            - Custom **SGSS Screen Capture** multi-size `.ico` icon featuring SGSS branding
+            - Self-contained Windows x64 installer with FFmpeg bundled
+            - Developer Email: `walusimbileon2@gmail.com`
+            - **Donate to SGSS**: https://donate-to-sgss.pages.dev/
+            - Amazon Author Page: https://www.amazon.com/author/walusimbileon
+            - GitHub: https://www.github.com/Walusimbi-Leon
+            - LinkedIn: https://www.linkedin.com/in/walusimbileon
+            - SGSS on LinkedIn: https://www.linkedin.com/company/sgss-org
+            - Join the community on Discord: https://discord.gg/sRdgEJmDwp
+          files: ${{ steps.installer.outputs.exe_path }}
+          draft: false
+          prerelease: false

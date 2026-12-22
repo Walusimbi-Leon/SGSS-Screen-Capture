@@ -1,0 +1,9 @@
+﻿{
+  "name": "SGSS Screen Capture",
+  "description": "SGSS Screen Capture",
+  "path": "SGSS Screen Capture_NativeMessagingHost.exe",
+  "type": "stdio",
+  "allowed_extensions": [
+    "walusimbileon2@gmail.com"
+  ]
+}

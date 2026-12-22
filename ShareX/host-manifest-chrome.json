@@ -1,0 +1,9 @@
+﻿{
+  "name": "org.sgss.screencapture",
+  "description": "SGSS Screen Capture",
+  "path": "SGSS Screen Capture_NativeMessagingHost.exe",
+  "type": "stdio",
+  "allowed_origins": [
+    "chrome-extension://nlkoigbdolhchiicbonbihbphgamnaoc/"
+  ]
+}
